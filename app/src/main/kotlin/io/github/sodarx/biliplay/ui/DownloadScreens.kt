@@ -55,35 +55,38 @@ internal fun DownloadsScreen(s: AppState, m: BiliPlayViewModel) {
                     if (it.status == "complete") it.track.bvid + ":" + it.track.page else it.id
                 }
         if (!s.downloadTasks && listed.isNotEmpty()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    placeholder = { Text("搜索已下载的歌曲") },
-                    leadingIcon = { Icon(Icons.Filled.Search, null) },
-                    trailingIcon = {
-                        if (query.isNotEmpty()) {
-                            IconButton(onClick = { query = "" }) {
-                                Icon(Icons.Filled.Close, "清除搜索")
-                            }
+            // Search box on its own full-width line; filters underneath, so large font sizes
+            // never squeeze the text field into a narrow column.
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                singleLine = true,
+                placeholder = { Text("搜索已下载的歌曲", maxLines = 1) },
+                leadingIcon = { Icon(Icons.Filled.Search, null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Filled.Close, "清除搜索")
                         }
-                    },
-                )
+                    }
+                },
+            )
+            Row(
+                Modifier.fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 FilterChip(
                     selected = s.lengthFilter != 0,
                     onClick = m::cycleLengthFilter,
-                    label = { Text(LengthFilter.labels[s.lengthFilter]) },
+                    label = { Text(LengthFilter.labels[s.lengthFilter], maxLines = 1) },
                 )
                 FilterChip(
                     selected = sort != 0,
                     onClick = { sort = (sort + 1) % 3 },
-                    label = { Text(listOf("默认排序", "按标题", "按 UP 主")[sort]) },
+                    label = { Text(listOf("默认排序", "按标题", "按 UP 主")[sort], maxLines = 1) },
                 )
             }
         }

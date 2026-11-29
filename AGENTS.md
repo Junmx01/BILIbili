@@ -3,8 +3,8 @@
 ## 工程、账号与交付
 
 - 本目录仅为独立安卓工程。Windows 工程只读参考；禁止修改、构建、安装或清理 Windows 项目，不运行其 Update-All.ps1。
-- Kotlin、Jetpack Compose 官方 Material 3 Expressive、Media3；Android 10 起，主流小屏也保持双列。开发和正式版均显示 Bili Play，不加 Dev 后缀。
-- 测试显式使用 -PDevelopmentBuild=true，包身份 .development；正式构建显式使用 false。凭据、数据库、设置、记录、下载和单实例按构建及账号隔离，不复制日用数据。
+- Kotlin、Jetpack Compose 官方 Material 3 Expressive、Media3；Android 10 起，主流小屏也保持双列。个人分支名为“北飞音乐”，关于页保留“基于 Bili Play”说明。
+- 个人分支（Junmx01/BILIbili）：只有一个构建变体，包名 io.github.junmx01.biliplay，Debug/Release 都用工程外的自有签名（docs/SIGNING.md），保证每次覆盖安装保留数据；不再使用 development/production flavor。
 - 只用合成离线测试资源，不使用真实账号截屏，不打印 Cookie/令牌/原始账号响应。签名密钥、SDK、缓存均放工程外，禁止提交或分发私钥及个人数据。
 - 每次应用代码更新递增 version.properties。构建/测试无论成功失败都运行 tools/Clean-Generated.ps1，交付前加 -IncludePublishOutput；清理只限预定义本工程目录，遇链接或运行程序停止，不删用户数据。
 - 每次构建及工作完成检查工作区和 APK 隐私；仅输出问题路径/类别。分发名 Bili_Play_Android_<版本>.apk，扩展名小写，无额外后缀，仅交付桌面根目录APK单文件，不建交付目录、不附带文件；协议/许可继续内嵌。

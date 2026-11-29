@@ -1,54 +1,55 @@
 import java.util.Properties
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.plugin.compose") }
 val appVersion = Properties().apply { rootProject.file("version.properties").inputStream().use(::load) }
+val ownSigning = listOf("BILIPLAY_STORE_FILE", "BILIPLAY_STORE_PASSWORD", "BILIPLAY_KEY_ALIAS", "BILIPLAY_KEY_PASSWORD")
+    .associateWith { providers.gradleProperty(it).orNull }
+val ownSigningReady = ownSigning.values.all { !it.isNullOrBlank() } && file(ownSigning.getValue("BILIPLAY_STORE_FILE")!!).isFile
 android {
     namespace = "io.github.sodarx.biliplay"
     compileSdk = 37
     defaultConfig {
-        applicationId = "io.github.sodarx.biliplay"
+        applicationId = "io.github.junmx01.biliplay"
         minSdk = 29
         targetSdk = 37
         versionCode = appVersion.getProperty("versionCode").toInt()
         versionName = appVersion.getProperty("versionName")
     }
-    flavorDimensions += "environment"
-    productFlavors {
-        create("development") {
-            dimension = "environment"
-            applicationIdSuffix = ".development"
-            buildConfigField("boolean", "DEVELOPMENT_BUILD", "true")
-        }
-        create("production") {
-            dimension = "environment"
-            buildConfigField("boolean", "DEVELOPMENT_BUILD", "false")
+    // Personal fork: one variant, signed with our own key for both debug and release, so every
+    // build installs over the previous one and keeps the data. The key lives outside the repo:
+    // put BILIPLAY_STORE_FILE / _STORE_PASSWORD / _KEY_ALIAS / _KEY_PASSWORD in
+    // ~/.gradle/gradle.properties (see docs/SIGNING.md).
+    if (ownSigningReady) {
+        signingConfigs.create("own") {
+            storeFile = file(ownSigning.getValue("BILIPLAY_STORE_FILE")!!)
+            storePassword = ownSigning["BILIPLAY_STORE_PASSWORD"]
+            keyAlias = ownSigning["BILIPLAY_KEY_ALIAS"]
+            keyPassword = ownSigning["BILIPLAY_KEY_PASSWORD"]
         }
     }
-    signingConfigs.getByName("debug") {
-        storeFile = file(providers.environmentVariable("BILIPLAY_DEVELOPMENT_KEYSTORE").orElse(
-            "${System.getProperty("user.home")}/.android/debug.keystore"
-        ).get())
+    buildTypes {
+        debug { if (ownSigningReady) signingConfig = signingConfigs.getByName("own") }
+        release {
+            isMinifyEnabled = true; isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (ownSigningReady) signingConfig = signingConfigs.getByName("own")
+        }
     }
-    buildTypes { release { isMinifyEnabled = true; isShrinkResources = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     lint { abortOnError = true; checkReleaseBuilds = true; fatal.add("UnusedResources"); fatal.add("UnusedIds") }
 }
-abstract class VerifyBuildMode : DefaultTask() {
-    @get:Input abstract val requested: Property<String>
-    @get:Input abstract val expected: Property<String>
+abstract class VerifyOwnSigning : DefaultTask() {
+    @get:Input abstract val ready: Property<Boolean>
     @TaskAction fun verify() {
-        check(requested.get() == expected.get()) { "必须显式传入 -PDevelopmentBuild=${expected.get()}" }
+        check(ready.get()) {
+            "没有找到自己的签名：请在 ~/.gradle/gradle.properties 里填好 BILIPLAY_STORE_FILE 等四项（见 docs/SIGNING.md）。" +
+                "不要用别的签名安装，否则会覆盖不了手机上的旧版。"
+        }
     }
 }
-val verifyDevelopmentBuild=tasks.register<VerifyBuildMode>("verifyDevelopmentBuild") {
-    requested.set(providers.gradleProperty("DevelopmentBuild").orElse("unspecified"));expected.set("true")
-}
-val verifyProductionBuild=tasks.register<VerifyBuildMode>("verifyProductionBuild") {
-    requested.set(providers.gradleProperty("DevelopmentBuild").orElse("unspecified"));expected.set("false")
-}
+val verifyOwnSigning = tasks.register<VerifyOwnSigning>("verifyOwnSigning") { ready.set(ownSigningReady) }
 tasks.configureEach {
-    if (name.matches(Regex("(assemble|bundle|test|lint|compile|package).*Development.*"))) dependsOn(verifyDevelopmentBuild)
-    if (name.matches(Regex("(assemble|bundle|package).*Production.*"))) dependsOn(verifyProductionBuild)
+    if (name.matches(Regex("(package|bundle)(Debug|Release)"))) dependsOn(verifyOwnSigning)
 }
 dependencies {
     implementation("androidx.webkit:webkit:1.18.0")

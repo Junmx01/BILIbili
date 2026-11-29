@@ -274,14 +274,15 @@ internal fun AboutScreen(m: BiliPlayViewModel) {
                 androidx.compose.ui.res.painterResource(
                     io.github.sodarx.biliplay.R.drawable.windows_logo
                 ),
-                "Bili Play",
+                "北飞音乐",
                 Modifier.padding(20.dp).size(88.dp),
             )
         }
         item {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Bili Play", style = MaterialTheme.typography.headlineLarge)
+                Text("北飞音乐", style = MaterialTheme.typography.headlineLarge)
                 Text(BuildConfig.VERSION_NAME)
+                Text("基于开源项目 Bili Play（soda-rx，MIT 许可）修改", style = MaterialTheme.typography.bodySmall)
             }
         }
         item {

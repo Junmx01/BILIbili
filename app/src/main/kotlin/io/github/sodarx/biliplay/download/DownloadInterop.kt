@@ -32,7 +32,10 @@ object DownloadInterop {
                 }
                 else -> error("下载文件不可用")
             }
-        val mime = DownloadNames.mimeOf(entry.uri)
+        val mime =
+            (if (raw.scheme == "content") runCatching { context.contentResolver.getType(raw) }.getOrNull() else null)
+                ?.takeIf { it.startsWith("audio/") }
+                ?: DownloadNames.mimeOf(entry.uri)
         val intent =
             Intent(if (share) Intent.ACTION_SEND else Intent.ACTION_VIEW).apply {
                 if (share) {

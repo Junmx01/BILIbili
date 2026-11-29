@@ -173,6 +173,12 @@ internal fun FeatureMine(s: AppState, m: BiliPlayViewModel) {
 
 @Composable
 internal fun FeatureSettings(s: AppState, m: BiliPlayViewModel, chooseDirectory: () -> Unit) {
+    val importFolder =
+        androidx.activity.compose.rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+        ) { uri ->
+            if (uri != null) m.importLocal(uri)
+        }
     val p = s.appearance
     LazyColumn {
         item { SectionLabel("外观") }
@@ -239,12 +245,20 @@ internal fun FeatureSettings(s: AppState, m: BiliPlayViewModel, chooseDirectory:
             FeatureEntry(
                 "下载保存位置",
                 Icons.Default.FolderOpen,
-                if (s.downloadTree.isBlank()) "应用音乐目录" else "已选择文件夹",
+                if (s.downloadTree.isBlank()) "Music/北飞音乐" else "已选择文件夹",
                 onClick = chooseDirectory,
             )
         }
         if (s.downloadTree.isNotBlank())
             item { FeatureEntry("恢复默认保存位置", Icons.Default.Restore, onClick = m::resetDownloadTree) }
+        item {
+            FeatureEntry(
+                "导入本地歌曲",
+                Icons.Default.LibraryMusic,
+                "从文件夹找回以前下载的歌",
+                onClick = { importFolder.launch(null) },
+            )
+        }
         item {
             FeatureEntry(
                 "清除图片缓存",

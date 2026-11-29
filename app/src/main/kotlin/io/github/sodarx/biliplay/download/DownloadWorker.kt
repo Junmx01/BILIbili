@@ -46,6 +46,7 @@ class DownloadWorker(context: Context, parameters: WorkerParameters) :
                     .apply { mkdirs() }
             val staging = File(root, "$id.part.mp3")
             var exported: DocumentFile? = null
+            var published: Uri? = null
             var privateOutput: File? = null
             var completed = false
             var entry = DownloadEntry(id.toString(), track, "queued")
@@ -110,15 +111,31 @@ class DownloadWorker(context: Context, parameters: WorkerParameters) :
                         java.nio.file.StandardCopyOption.ATOMIC_MOVE,
                     )
                 privateOutput = target
+                if (extension == "mp3") runCatching { tagMp3(target, resolved) }
+                val publicName = DownloadNames.publicFile(resolved, extension)
                 var uri = Uri.fromFile(target).toString()
                 var exportError = ""
                 val tree = profile.library.get("download_tree")
+                if (tree.isEmpty()) {
+                    // Default: a public Music/北飞音乐 folder, so the songs outlive the app and any
+                    // other player can open them.
+                    try {
+                        published = publishToMusic(target, publicName, resolved)
+                        uri = published.toString()
+                        target.delete()
+                        privateOutput = null
+                    } catch (e: Exception) {
+                        published?.let { runCatching { applicationContext.contentResolver.delete(it, null, null) } }
+                        published = null
+                        exportError = "已保存到应用目录，公共音乐文件夹写入失败"
+                    }
+                }
                 if (tree.isNotEmpty()) {
                     try {
                         val folder =
                             DocumentFile.fromTreeUri(applicationContext, Uri.parse(tree))
                                 ?: error("文件夹不可用")
-                        exported = folder.createFile(DownloadNames.mimeOf(target.name), target.name) ?: error("无法创建文件")
+                        exported = folder.createFile(DownloadNames.mimeOf(publicName), publicName) ?: error("无法创建文件")
                         applicationContext.contentResolver
                             .openOutputStream(exported!!.uri, "w")!!
                             .use { output -> target.inputStream().use { it.copyTo(output) } }
@@ -137,7 +154,7 @@ class DownloadWorker(context: Context, parameters: WorkerParameters) :
                         status = "complete",
                         progress = 100,
                         uri = uri,
-                        exportUri = exported?.uri?.toString().orEmpty(),
+                        exportUri = (exported?.uri ?: published)?.toString().orEmpty(),
                         error = exportError,
                     )
                 ensureActive()
@@ -183,10 +200,80 @@ class DownloadWorker(context: Context, parameters: WorkerParameters) :
                 staging.delete()
                 if (!completed) {
                     exported?.delete()
+                    published?.let { runCatching { applicationContext.contentResolver.delete(it, null, null) } }
                     privateOutput?.delete()
                 }
             }
         }
+
+    /** Copies [file] into Music/北飞音乐 through MediaStore (no storage permission needed). */
+    private fun publishToMusic(file: File, name: String, track: Track): Uri {
+        val resolver = applicationContext.contentResolver
+        val values =
+            android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Audio.Media.DISPLAY_NAME, name)
+                put(android.provider.MediaStore.Audio.Media.MIME_TYPE, DownloadNames.mimeOf(name))
+                put(
+                    android.provider.MediaStore.Audio.Media.RELATIVE_PATH,
+                    Environment.DIRECTORY_MUSIC + "/北飞音乐",
+                )
+                put(android.provider.MediaStore.Audio.Media.TITLE, track.title)
+                put(android.provider.MediaStore.Audio.Media.ARTIST, track.uploader)
+                put(android.provider.MediaStore.Audio.Media.IS_PENDING, 1)
+            }
+        val item =
+            resolver.insert(
+                android.provider.MediaStore.Audio.Media.getContentUri(
+                    android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY
+                ),
+                values,
+            ) ?: error("无法创建文件")
+        try {
+            resolver.openOutputStream(item, "w")!!.use { out -> file.inputStream().use { it.copyTo(out) } }
+            resolver.update(
+                item,
+                android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Audio.Media.IS_PENDING, 0)
+                },
+                null,
+                null,
+            )
+        } catch (e: Exception) {
+            runCatching { resolver.delete(item, null, null) }
+            throw e
+        }
+        return item
+    }
+
+    /** Puts title, artist, source key and cover into an MP3 so other players show the song properly. */
+    private fun tagMp3(file: File, track: Track) {
+        val cover =
+            runCatching {
+                    var url = track.cover.replace("http://", "https://")
+                    if (url.startsWith("//")) url = "https:$url"
+                    if ("hdslb.com" in url && "@" !in url) url += "@300w_300h_1c.jpg"
+                    val c = java.net.URL(url).openConnection()
+                    c.connectTimeout = 8000
+                    c.readTimeout = 8000
+                    c.getInputStream().use { it.readBytes() }.takeIf { it.size <= 2_000_000 }
+                }
+                .getOrNull()
+        val key = "${track.bvid}_p${track.page}"
+        val tagged = File(file.parentFile, file.name + ".tag")
+        try {
+            tagged.outputStream().use { out ->
+                out.write(Id3Tag.build(track.title, track.uploader, key, cover))
+                file.inputStream().use { it.copyTo(out) }
+            }
+            java.nio.file.Files.move(
+                tagged.toPath(),
+                file.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            )
+        } finally {
+            tagged.delete()
+        }
+    }
 
     private fun foreground(title: String, progress: Int): ForegroundInfo {
         val manager =

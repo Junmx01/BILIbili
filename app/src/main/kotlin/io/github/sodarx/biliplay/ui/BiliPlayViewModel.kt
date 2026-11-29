@@ -1946,6 +1946,88 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
         current().library.put("download_tree", uri.toString())
     }
 
+    /**
+     * Scans a folder the user picked for audio files whose name carries a `BV…_pN` key (files
+     * saved by this app or by the original Bili Play) and records them as downloaded songs.
+     */
+    fun importLocal(tree: Uri) = launch { p ->
+        runCatching {
+            app.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        message("正在扫描文件夹…")
+        val found =
+            withContext(Dispatchers.IO) {
+                val out = mutableListOf<Pair<androidx.documentfile.provider.DocumentFile, Pair<String, Int>>>()
+                fun walk(dir: androidx.documentfile.provider.DocumentFile, depth: Int) {
+                    for (f in dir.listFiles()) {
+                        val name = f.name ?: continue
+                        if (f.isDirectory) {
+                            if (depth < 4) walk(f, depth + 1)
+                        } else if (DownloadNames.isAudio(name) && !name.contains(".part.")) {
+                            DownloadNames.keyOf(name)?.let { out += f to it }
+                        }
+                    }
+                }
+                androidx.documentfile.provider.DocumentFile.fromTreeUri(app, tree)?.let { walk(it, 0) }
+                out.distinctBy { "${it.second.first}:${it.second.second}" }
+            }
+        if (found.isEmpty()) {
+            message("这个文件夹里没有找到可识别的歌曲文件")
+            return@launch
+        }
+        val known =
+            p.library.downloads().filter { it.status == "complete" }.map { it.track.key }.toMutableSet()
+        var added = 0
+        var offline = 0
+        for ((file, key) in found) {
+            val (bvid, page) = key
+            if ("$bvid:$page" in known) continue
+            val online =
+                runCatching {
+                        withTimeoutOrNull(8000) {
+                            p.api.video(VideoInput(bvid, page)).parts.firstOrNull { it.page == page }
+                        }
+                    }
+                    .getOrNull()
+            val track =
+                online
+                    ?: Track(
+                        aid = 0,
+                        bvid = bvid,
+                        title =
+                            (file.name ?: bvid).substringBeforeLast('.').substringBefore(" [BV").trim(),
+                        uploader = "",
+                        cover = "",
+                        duration = 0,
+                        page = page,
+                    )
+            if (online == null) offline++
+            val uri = file.uri.toString()
+            withContext(Dispatchers.IO) {
+                p.library.commitDownload(
+                    DownloadEntry(
+                        java.util.UUID.randomUUID().toString(),
+                        track.copy(localUri = uri),
+                        "complete",
+                        100,
+                        uri,
+                        uri,
+                        "",
+                    )
+                )
+            }
+            known += "$bvid:$page"
+            added++
+        }
+        message(
+            when {
+                added == 0 -> "这些歌已经都在下载列表里了"
+                offline > 0 -> "已导入 $added 首，其中 $offline 首联网后才能显示完整信息"
+                else -> "已导入 $added 首歌曲"
+            }
+        )
+    }
+
     fun resetDownloadTree() {
         current().library.put("download_tree", "")
     }

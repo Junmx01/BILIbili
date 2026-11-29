@@ -198,6 +198,7 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
                 if (key.isNotEmpty() && key != lyricKey) {
                     lyricKey = key
                     loadLyrics()
+                    loadChapters()
                     refreshFavorite()
                     refreshCurrentFollowing()
                 }
@@ -654,8 +655,30 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
                                 emptyList()
                             }
                         }
+                        // Personal taste: related music of what this account played and downloaded.
+                        val taste = async {
+                            val history = withContext(Dispatchers.IO) { p.library.history() }
+                            val saved =
+                                withContext(Dispatchers.IO) {
+                                    p.library.downloads().filter { it.status == "complete" }.map { it.track }
+                                }
+                            val seeds = (history.take(5) + saved.shuffled().take(3))
+                            val heard = (history + saved).map { it.key }.toSet()
+                            if (seeds.isEmpty()) emptyList()
+                            else
+                                try {
+                                    p.api.tasteMusic(seeds, heard)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    emptyList()
+                                }
+                        }
                         val f = feed.await()
-                        val r = f.filter { it.track.uploaderId in PreferredMusic.uploaders }
+                        val r =
+                            taste.await().ifEmpty {
+                                f.filter { it.track.uploaderId in PreferredMusic.uploaders }
+                            }
                         val hot = rank.await()
                         val sections = MusicRecommendations.sections(r, f)
                         likedPool = (r + f).map { it.track }.distinctBy { it.key }
@@ -946,7 +969,76 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
 
     fun changeQuality(index: Int) = hub.quality(index)
 
+    private var chapterJob: Job? = null
+
+    private fun loadChapters() {
+        chapterJob?.cancel()
+        val p = current()
+        val track = state.value.current ?: return
+        mutable.update { it.copy(chapters = emptyList()) }
+        chapterJob = profileScope.launch {
+            val cached = p.library.get("chapters:${track.key}")
+            var list =
+                runCatching {
+                        val a = JSONArray(cached)
+                        (0 until a.length()).map { i ->
+                            val o = a.getJSONObject(i)
+                            Chapter(o.getDouble("s"), o.getString("t"))
+                        }
+                    }
+                    .getOrDefault(emptyList())
+            if (cached.isBlank()) {
+                list =
+                    try {
+                        p.api.chapters(track)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        return@launch
+                    }
+                p.library.put(
+                    "chapters:${track.key}",
+                    JSONArray()
+                        .apply { list.forEach { put(JSONObject().put("s", it.start).put("t", it.title)) } }
+                        .toString(),
+                )
+            }
+            if (state.value.current?.key == track.key) mutable.update { it.copy(chapters = list) }
+        }
+    }
+
+    fun currentChapterIndex(): Int =
+        ChapterParser.indexAt(state.value.chapters, hub.currentPosition() / 1000.0)
+
+    fun seekChapter(index: Int) {
+        state.value.chapters.getOrNull(index)?.let { hub.seek((it.start * 1000).toLong()) }
+        dismissDialog()
+    }
+
     fun next(direction: Int = 1) {
+        // In a long medley, the skip buttons move between songs inside the video first.
+        val chapters = state.value.chapters
+        if (chapters.size >= 2) {
+            val seconds = hub.currentPosition() / 1000.0
+            val i = ChapterParser.indexAt(chapters, seconds)
+            if (direction > 0 && i < chapters.lastIndex) {
+                hub.seek((chapters[i + 1].start * 1000).toLong())
+                return
+            }
+            if (direction < 0 && i >= 0) {
+                // Like a CD player: first press restarts the song, a quick second press goes back.
+                val target =
+                    when {
+                        seconds - chapters[i].start > 3 -> chapters[i]
+                        i > 0 -> chapters[i - 1]
+                        else -> null
+                    }
+                if (target != null) {
+                    hub.seek((target.start * 1000).toLong())
+                    return
+                }
+            }
+        }
         launch {
             connection.ready()
             hub.next(direction)

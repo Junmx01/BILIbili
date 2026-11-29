@@ -281,6 +281,10 @@ private fun PlayerQuickActions(
                     )
                 }
                 IconButton(onClick = onSpeed) { Icon(Icons.Default.Speed, "选择播放速度") }
+                if (s.chapters.isNotEmpty())
+                    IconButton(onClick = { m.dialog("chapters") }) {
+                        Icon(Icons.AutoMirrored.Filled.List, "章节")
+                    }
                 IconButton(onClick = m::openComments) {
                     Icon(Icons.AutoMirrored.Filled.Comment, "评论")
                 }

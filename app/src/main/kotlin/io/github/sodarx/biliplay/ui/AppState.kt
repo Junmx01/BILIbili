@@ -115,6 +115,8 @@ data class AppState(
     val sleepTimerEnd: Long = 0L,
     /** 0 = all, 1 = short songs only, 2 = long videos only (see LengthFilter). */
     val lengthFilter: Int = 0,
+    /** Songs inside the current long video (view points or description timestamps). */
+    val chapters: List<Chapter> = emptyList(),
     val downloadSources: List<AudioSource> = emptyList(),
     val dialog: String? = null,
     val actionTrack: Track? = null,

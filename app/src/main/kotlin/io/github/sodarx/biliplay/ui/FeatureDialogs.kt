@@ -150,6 +150,33 @@ internal fun FeatureDialogs(s: AppState, m: BiliPlayViewModel, onDownload: () ->
         return
     }
     when (type) {
+        "chapters" ->
+            FeatureDialog("章节（${s.chapters.size}）", m) {
+                val playing = remember { m.currentChapterIndex() }
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    s.chapters.forEachIndexed { i, c ->
+                        val t = c.start.toLong()
+                        ListItem(
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            onClick = { m.seekChapter(i) },
+                            content = {
+                                Text(
+                                    c.title,
+                                    color =
+                                        if (i == playing) MaterialTheme.colorScheme.primary
+                                        else Color.Unspecified,
+                                )
+                            },
+                            leadingContent = {
+                                Text(
+                                    if (t >= 3600) "%d:%02d:%02d".format(t / 3600, t / 60 % 60, t % 60)
+                                    else "%d:%02d".format(t / 60, t % 60)
+                                )
+                            },
+                        )
+                    }
+                }
+            }
         "queueMode" ->
             FeatureDialog("播放方式", m) {
                 Column {

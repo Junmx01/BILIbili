@@ -126,3 +126,41 @@ suspend fun BilibiliApi.recentMusicLeaders(): List<Track> {
     return candidates(get("x/web-interface/ranking/v2", mapOf("rid" to "3", "type" to "all")))
         .ifEmpty { throw ApiFailure(-1, "音乐热榜暂不可用，请稍后重试") }
 }
+
+/**
+ * Music that B站 itself lists as related to songs the user actually played or downloaded.
+ * Songs related to several seeds rank higher; songs already heard are left out.
+ */
+suspend fun BilibiliApi.tasteMusic(seeds: List<Track>, heard: Set<String>): List<MusicCandidate> =
+    coroutineScope {
+        val picked = seeds.distinctBy { it.bvid }.take(8)
+        val batches =
+            picked
+                .map { seed ->
+                    async {
+                        try {
+                            withTimeoutOrNull(8000) {
+                                verifiedMusic(
+                                    items(
+                                        get("x/web-interface/archive/related", mapOf("bvid" to seed.bvid))
+                                            .optJSONArray("items")
+                                    )
+                                )
+                            }.orEmpty()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    }
+                }
+                .awaitAll()
+        val hits = mutableMapOf<String, Int>()
+        batches.forEach { batch -> batch.distinctBy { it.track.key }.forEach { hits.merge(it.track.key, 1, Int::plus) } }
+        batches
+            .flatten()
+            .distinctBy { it.track.key }
+            .filterNot { it.track.key in heard || it.track.bvid in picked.map { s -> s.bvid } }
+            .map { it.copy(relevance = 300 + 100 * (hits[it.track.key] ?: 1)) }
+            .sortedWith(compareByDescending<MusicCandidate> { it.relevance }.thenByDescending { it.plays })
+    }

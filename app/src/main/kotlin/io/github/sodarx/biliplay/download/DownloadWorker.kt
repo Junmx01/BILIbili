@@ -184,6 +184,31 @@ class DownloadWorker(context: Context, parameters: WorkerParameters) :
                         )
                     }
                 }
+                // Keep chapters and the cover available offline too.
+                runCatching {
+                    if (profile.library.get("chapters:${resolved.key}").isBlank()) {
+                        val list = profile.api.chapters(resolved)
+                        profile.library.put(
+                            "chapters:${resolved.key}",
+                            org.json.JSONArray()
+                                .apply {
+                                    list.forEach {
+                                        put(org.json.JSONObject().put("s", it.start).put("t", it.title))
+                                    }
+                                }
+                                .toString(),
+                        )
+                    }
+                }
+                runCatching {
+                    if (resolved.cover.isNotBlank())
+                        coil3.SingletonImageLoader.get(applicationContext)
+                            .execute(
+                                coil3.request.ImageRequest.Builder(applicationContext)
+                                    .data(resolved.cover)
+                                    .build()
+                            )
+                }
                 Result.success()
             } catch (e: CancellationException) {
                 update("cancelled", entry.progress)

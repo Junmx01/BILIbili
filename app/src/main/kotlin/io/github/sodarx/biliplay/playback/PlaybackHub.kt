@@ -366,6 +366,8 @@ class PlaybackHub(private val repository: AppRepository) {
         persist()
     }
 
+    fun currentPosition(): Long = player?.currentPosition?.coerceAtLeast(0) ?: 0L
+
     fun seek(position: Long) {
         player?.seekTo(position.coerceAtLeast(0))
         checkpoint()

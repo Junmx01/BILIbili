@@ -921,6 +921,8 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
 
     fun setSpeed(value: Float) = hub.speed(value)
 
+    fun cycleLengthFilter() = mutable.update { it.copy(lengthFilter = (it.lengthFilter + 1) % 3) }
+
     private var sleepJob: Job? = null
 
     /** Pauses playback after [minutes]; 0 turns the timer off. */
@@ -1083,7 +1085,7 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
     }
 
     /** Queues every song of [folder] that is not downloaded (or downloading) yet. */
-    fun downloadFolder(folder: Folder) = launch { p ->
+    fun downloadFolder(folder: Folder, shortOnly: Boolean = false) = launch { p ->
         val all = mutableListOf<Track>()
         var page = 1
         do {
@@ -1094,6 +1096,7 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
         val known = p.library.downloads()
         val fresh =
             all.distinctBy { it.key }
+                .filter { !shortOnly || LengthFilter.keep(it, 1) }
                 .filter { t ->
                     known.none {
                         it.track.key == t.key &&

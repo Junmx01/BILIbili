@@ -76,6 +76,11 @@ internal fun DownloadsScreen(s: AppState, m: BiliPlayViewModel) {
                     },
                 )
                 FilterChip(
+                    selected = s.lengthFilter != 0,
+                    onClick = m::cycleLengthFilter,
+                    label = { Text(LengthFilter.labels[s.lengthFilter]) },
+                )
+                FilterChip(
                     selected = sort != 0,
                     onClick = { sort = (sort + 1) % 3 },
                     label = { Text(listOf("默认排序", "按标题", "按 UP 主")[sort]) },
@@ -86,6 +91,7 @@ internal fun DownloadsScreen(s: AppState, m: BiliPlayViewModel) {
             if (s.downloadTasks) listed
             else
                 listed
+                    .filter { LengthFilter.keep(it.track, s.lengthFilter) }
                     .filter {
                         query.isBlank() ||
                             it.track.title.contains(query.trim(), ignoreCase = true) ||

@@ -57,3 +57,16 @@ object DownloadNames {
         return "${video}_p${track.page.coerceAtLeast(1)}_$job.$extension"
     }
 }
+
+/** "全部 / 短歌 / 长歌" filter. Short means up to [SHORT_MAX] seconds; unknown length counts as short. */
+object LengthFilter {
+    const val SHORT_MAX = 6 * 60L
+    val labels = listOf("全部时长", "短歌", "长歌")
+
+    fun keep(track: Track, mode: Int): Boolean =
+        when (mode) {
+            1 -> track.duration <= SHORT_MAX
+            2 -> track.duration > SHORT_MAX
+            else -> true
+        }
+}

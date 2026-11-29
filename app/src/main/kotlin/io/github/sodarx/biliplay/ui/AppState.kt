@@ -113,6 +113,8 @@ data class AppState(
     val downloadBitrate: Int = 192000,
     /** Wall-clock time (ms) at which the sleep timer pauses playback; 0 when it is off. */
     val sleepTimerEnd: Long = 0L,
+    /** 0 = all, 1 = short songs only, 2 = long videos only (see LengthFilter). */
+    val lengthFilter: Int = 0,
     val downloadSources: List<AudioSource> = emptyList(),
     val dialog: String? = null,
     val actionTrack: Track? = null,

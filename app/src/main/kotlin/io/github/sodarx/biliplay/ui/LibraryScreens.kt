@@ -80,25 +80,33 @@ internal fun LargeFolderPreview(covers: List<String>, modifier: Modifier) {
 @Composable
 internal fun FolderScreen(s: AppState, m: BiliPlayViewModel) {
     var confirmDownload by remember { mutableStateOf(false) }
+    var shortOnly by remember { mutableStateOf(true) }
     val folder = s.selectedFolder
+    val shown = s.folderTracks.filter { LengthFilter.keep(it, s.lengthFilter) }
     if (confirmDownload && folder != null) {
         AlertDialog(
             onDismissRequest = { confirmDownload = false },
             title = { Text("下载整个收藏夹") },
             text = {
-                Text(
-                    "将把“${folder.title}”（共 ${folder.count} 首）里还没下载的歌曲加入下载任务，" +
-                        "格式：" +
-                        (if (s.downloadBitrate == 0) "原始音频（不转码）"
-                        else "MP3 ${s.downloadBitrate / 1000} kbps") +
-                        "。可在“下载任务”里取消。"
-                )
+                Column {
+                    Text(
+                        "将把“${folder.title}”（共 ${folder.count} 首）里还没下载的歌曲加入下载任务，" +
+                            "格式：" +
+                            (if (s.downloadBitrate == 0) "原始音频（不转码）"
+                            else "MP3 ${s.downloadBitrate / 1000} kbps") +
+                            "。可在“下载任务”里取消。"
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(shortOnly, { shortOnly = it })
+                        Text("只下载短歌（${LengthFilter.SHORT_MAX / 60} 分钟以内）")
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         confirmDownload = false
-                        m.downloadFolder(folder)
+                        m.downloadFolder(folder, shortOnly)
                     }
                 ) {
                     Text("下载")
@@ -114,10 +122,17 @@ internal fun FolderScreen(s: AppState, m: BiliPlayViewModel) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    "${s.selectedFolder?.count ?: 0} 首",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Column {
+                    Text(
+                        "${s.selectedFolder?.count ?: 0} 首",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FilterChip(
+                        selected = s.lengthFilter != 0,
+                        onClick = m::cycleLengthFilter,
+                        label = { Text(LengthFilter.labels[s.lengthFilter]) },
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = { confirmDownload = true },
@@ -127,8 +142,8 @@ internal fun FolderScreen(s: AppState, m: BiliPlayViewModel) {
                         Text("下载全部")
                     }
                     FilledTonalButton(
-                        onClick = { m.playAll(s.folderTracks) },
-                        enabled = s.folderTracks.isNotEmpty(),
+                        onClick = { m.playAll(shown) },
+                        enabled = shown.isNotEmpty(),
                     ) {
                         Icon(Icons.Default.PlayArrow, null)
                         Text("播放全部")
@@ -136,8 +151,8 @@ internal fun FolderScreen(s: AppState, m: BiliPlayViewModel) {
                 }
             }
         }
-        items(s.folderTracks, key = { it.bvid + ":" + it.page }) { track ->
-            FeatureTrackRow(track, m, onPlay = { m.play(track, s.folderTracks) })
+        items(shown, key = { it.bvid + ":" + it.page }) { track ->
+            FeatureTrackRow(track, m, onPlay = { m.play(track, shown) })
         }
         item { LoadMore(s.folderHasMore, s, m) }
         if (s.folderTracks.isEmpty() && !s.loading)
@@ -162,10 +177,21 @@ internal fun SearchResults(s: AppState, m: BiliPlayViewModel) {
                 onClick = { m.search("uploaders") },
                 label = { Text("UP 主") },
             )
+            if (s.searchKind == "songs")
+                FilterChip(
+                    selected = s.lengthFilter != 0,
+                    onClick = m::cycleLengthFilter,
+                    label = { Text(LengthFilter.labels[s.lengthFilter]) },
+                )
         }
         LazyColumn(contentPadding = PaddingValues(bottom = LocalPlayerContentBottom.current)) {
             if (s.searchKind == "songs")
-                items(s.results, key = { it.bvid + ":" + it.page }) { FeatureTrackRow(it, m) }
+                items(
+                    s.results.filter { LengthFilter.keep(it, s.lengthFilter) },
+                    key = { it.bvid + ":" + it.page },
+                ) {
+                    FeatureTrackRow(it, m)
+                }
             else items(s.uploaders, key = { it.id }) { UserRow(it, m) }
             item { LoadMore(s.searchHasMore, s, m) }
             if (

@@ -91,7 +91,8 @@ class AudioDownloader(
                             .url(url)
                             .header("User-Agent", BilibiliApi.USER_AGENT)
                             .header("Referer", "https://www.bilibili.com/")
-                            .apply { if (from > 0) header("Range", "bytes=$from-") }
+                            // Always ranged: some CDN mirrors answer a plain GET with HTTP 567.
+                            .header("Range", "bytes=$from-")
                             .build()
                     )
                 continuation.invokeOnCancellation { call.cancel() }
@@ -190,7 +191,15 @@ class MediaHttpException(val code: Int) : IOException("音源连接失败（HTTP
 
 private class ResumeMismatch : IOException("续传位置不匹配")
 
-private val RISK_CODES = setOf(403, 412, 429, 567)
+private val RISK_CODES = setOf(403, 412, 429)
+
+object MediaRange {
+    /**
+     * Bilibili's upos-sz-mirrorcosov mirror refuses requests without a Range header (HTTP 567,
+     * an ~8 KB HTML page) and serves the whole file as 206 for this one.
+     */
+    const val FROM_START = "bytes=0-"
+}
 
 internal object ContentRange {
     /** "bytes 100-199/1000" → (100, 1000); total is -1 when unknown ("*"). */

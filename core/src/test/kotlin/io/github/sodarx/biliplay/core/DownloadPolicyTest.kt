@@ -13,8 +13,10 @@ class DownloadPolicyTest {
 
     @Test
     fun riskControlCodesTripTheBreakerAndMissingVideosAreSkipped() {
-        for (code in listOf(403, 412, 429, 567))
+        for (code in listOf(403, 412, 429))
             assertEquals(AttemptKind.Throttled, DownloadPolicy.classify(code, null))
+        // A Range-less request refused by a CDN mirror is not rate limiting.
+        assertEquals(AttemptKind.Transient, DownloadPolicy.classify(567, null))
         for (code in listOf(-412, -352, -509, -799, 412, 429))
             assertEquals(AttemptKind.Throttled, DownloadPolicy.classify(null, code))
         assertEquals(AttemptKind.Gone, DownloadPolicy.classify(404, null))

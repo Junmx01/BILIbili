@@ -98,7 +98,11 @@ object DownloadPolicy {
     const val HI_RES_BYTES_PER_SECOND = 130_000L
     private const val DEFAULT_DOWNLOAD_MS = 20_000L
 
-    private val throttleHttp = setOf(403, 412, 429, 567)
+    /**
+     * 567 is deliberately not here: it turned out to be a CDN mirror refusing requests without a
+     * Range header (now always sent), not rate limiting, so it must not trigger a long cool-down.
+     */
+    private val throttleHttp = setOf(403, 412, 429)
     private val goneHttp = setOf(404, 410)
     /** Bilibili API codes for risk control (-412 request blocked, -352 risk check, -509 too frequent, -799 too fast). */
     private val throttleApi = setOf(-412, -352, -509, -799)

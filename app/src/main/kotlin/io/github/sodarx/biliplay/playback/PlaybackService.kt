@@ -6,6 +6,7 @@ import android.os.Process
 import androidx.media3.common.*
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -14,6 +15,7 @@ import androidx.media3.session.MediaSessionService
 import io.github.sodarx.biliplay.BiliPlayApplication
 import io.github.sodarx.biliplay.MainActivity
 import io.github.sodarx.biliplay.core.BilibiliApi
+import io.github.sodarx.biliplay.core.MediaRange
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -31,10 +33,19 @@ class PlaybackService : MediaSessionService() {
                 .setAllowCrossProtocolRedirects(false)
                 .setConnectTimeoutMs(6000)
                 .setReadTimeoutMs(15000)
+        // Some Bilibili CDN mirrors (e.g. upos-sz-mirrorcosov) answer a plain GET with HTTP 567
+        // and only serve requests that carry a Range header, as browsers send. ExoPlayer omits
+        // Range when reading from the start, so add "bytes=0-" there; later seeks keep ExoPlayer's.
+        val ranged =
+            ResolvingDataSource.Factory(http) { spec ->
+                if (spec.position == 0L && spec.length == C.LENGTH_UNSET.toLong())
+                    spec.withAdditionalHeaders(mapOf("Range" to MediaRange.FROM_START))
+                else spec
+            }
         val p =
             ExoPlayer.Builder(this, DefaultRenderersFactory(this).setEnableDecoderFallback(true))
                 .setMediaSourceFactory(
-                    DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))
+                    DefaultMediaSourceFactory(DefaultDataSource.Factory(this, ranged))
                 )
                 .setAudioAttributes(
                     AudioAttributes.Builder()

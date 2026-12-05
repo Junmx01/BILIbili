@@ -72,7 +72,8 @@ class AudioResumeTest {
                 ) { _, _ -> }
                 assertEquals(payload, target.readText())
                 server.takeRequest()
-                assertNull(server.takeRequest().getHeader("Range"))
+                // The fresh restart still asks with a Range header (CDN mirrors require one).
+                assertEquals("bytes=0-", server.takeRequest().getHeader("Range"))
             } finally {
                 target.delete()
             }
@@ -83,7 +84,7 @@ class AudioResumeTest {
     fun rateLimitStatusReachesTheCaller() = runBlocking {
         MockWebServer().use { server ->
             server.start()
-            server.enqueue(MockResponse().setResponseCode(567))
+            server.enqueue(MockResponse().setResponseCode(412))
             server.enqueue(MockResponse().setResponseCode(503))
             val target = File.createTempFile("bili-synthetic-", ".source")
             try {
@@ -96,8 +97,38 @@ class AudioResumeTest {
                 }
                     .exceptionOrNull()
                 val http = generateSequence(failure) { it.cause }.filterIsInstance<MediaHttpException>().first()
-                assertEquals(567, http.code)
+                assertEquals(412, http.code)
                 assertTrue(target.length() == 0L)
+            } finally {
+                target.delete()
+            }
+        }
+    }
+
+    @Test
+    fun mirrorThatRefusesPlainGetsStillDownloads() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val payload = "synthetic cosov fixture ".repeat(400)
+            // Behaves like upos-sz-mirrorcosov: 567 without Range, the whole file as 206 with it.
+            server.dispatcher =
+                object : okhttp3.mockwebserver.Dispatcher() {
+                    override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest) =
+                        if (request.getHeader("Range") == null) MockResponse().setResponseCode(567)
+                        else
+                            MockResponse()
+                                .setResponseCode(206)
+                                .addHeader("Content-Range", "bytes 0-${payload.length - 1}/${payload.length}")
+                                .setBody(payload)
+                }
+            val target = File.createTempFile("bili-synthetic-", ".source")
+            try {
+                var total = 0L
+                AudioDownloader(allowed = { it.startsWith(server.url("/").toString()) })
+                    .download(listOf(server.url("/a").toString()), target) { _, t -> total = t }
+                assertEquals(payload, target.readText())
+                assertEquals(payload.length.toLong(), total)
+                assertEquals("bytes=0-", server.takeRequest().getHeader("Range"))
             } finally {
                 target.delete()
             }

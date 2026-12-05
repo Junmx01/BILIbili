@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.*
 import org.json.JSONArray
 import org.json.JSONObject
 
+private const val RADIO = "radio"
+
 class BiliPlayViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as BiliPlayApplication
     private val repo = app.repository
@@ -39,6 +41,8 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
     private var likedPool: List<Track> = emptyList()
     private var homePage = 1
     private var dailyPage = 1
+    private var radioPage = 1
+    private var radioLoading = false
     private var continueWindowStarted = false
     private var continueOfferActive = true
     private var dailyRequest: Job? = null
@@ -126,6 +130,15 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
                         downloads = p.library.downloads(),
                         downloadTree = p.library.get("download_tree"),
                     )
+                profileScope.launch {
+                    // 推荐电台: near the end of a home-started queue, fetch more of the same lane.
+                    hub.state
+                        .map { Triple(it.origin?.kind, it.queueIndex, it.queue.size) }
+                        .distinctUntilChanged()
+                        .collect { (kind, index, size) ->
+                            if (kind == RADIO && size > 0 && index >= size - 2) extendRadio(p)
+                        }
+                }
                 profileScope.launch {
                     p.library.changes.collectLatest {
                         val overview = withContext(Dispatchers.IO) { p.library.overview() }
@@ -857,6 +870,56 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
 
     fun play(track: Track, queue: List<Track>? = null) =
         requestPlay(track, queue ?: listOf(track), true)
+
+    /**
+     * A song tapped on the home page starts a recommendation "radio": the queue becomes that
+     * section's songs of the same lane (replacing the old queue, whatever the click policy), and
+     * more are fetched from Bilibili's music channel as it nears the end, so it never loops back
+     * into an unrelated list.
+     */
+    fun playHome(track: Track, section: List<Track>) {
+        hideContinueListening()
+        radioPage = 1
+        playWithPolicy(
+            track,
+            Lanes.queueFor(track, section.ifEmpty { listOf(track) }),
+            append = false,
+            expandCollection = false,
+            origin = PlaybackOrigin(RADIO, "home", "推荐电台"),
+        )
+    }
+
+    private fun extendRadio(p: Profile) {
+        if (radioLoading) return
+        radioLoading = true
+        profileScope.launch {
+            try {
+                val queue = hub.state.value.queue
+                val seed = hub.state.value.current ?: queue.lastOrNull() ?: return@launch
+                val known = queue.map { it.key }.toMutableSet()
+                var added = 0
+                var tries = 0
+                // Up to three pages: a page may hold only songs already in the queue.
+                while (added == 0 && tries++ < 3) {
+                    radioPage++
+                    val page =
+                        withContext(Dispatchers.IO) {
+                            runCatching { p.api.channelMusic(radioPage).items }.getOrDefault(emptyList())
+                        }
+                    if (page.isEmpty()) radioPage = 0 // start over from the first page next time
+                    for (t in Lanes.queueFor(seed, page)) {
+                        if (t.key in known || current() !== p) continue
+                        if (hub.state.value.origin?.kind != RADIO) return@launch
+                        hub.enqueue(t)
+                        known += t.key
+                        added++
+                    }
+                }
+            } finally {
+                radioLoading = false
+            }
+        }
+    }
 
     private fun contextOrigin(): PlaybackOrigin? {
         val s = state.value
@@ -2052,6 +2115,7 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
 
     fun deleteDownloads() = launch { p ->
         val rows = state.value.downloads.filter { it.id in state.value.selectedDownloads }
+        var noPermission = 0
         for (row in rows) {
             if (row.status != "complete") {
                 // Stop it first; the pump notices within a second and cleans its own temp files.
@@ -2064,8 +2128,28 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             val uri = row.uri.takeIf { it.isNotEmpty() }?.let(Uri::parse)
-            if (uri?.scheme == "content") app.contentResolver.delete(uri, null, null)
-            else if (uri?.scheme == "file") {
+            if (uri?.scheme == "content") {
+                val removed =
+                    withContext(Dispatchers.IO) {
+                        try {
+                            // Imported songs are documents of a picked folder; ours are media rows.
+                            if (android.provider.DocumentsContract.isDocumentUri(app, uri))
+                                android.provider.DocumentsContract.deleteDocument(app.contentResolver, uri)
+                            else app.contentResolver.delete(uri, null, null)
+                            true
+                        } catch (_: java.io.FileNotFoundException) {
+                            true // already gone
+                        } catch (_: SecurityException) {
+                            false
+                        } catch (_: IllegalArgumentException) {
+                            true // the provider no longer knows this document
+                        }
+                    }
+                if (!removed) {
+                    noPermission++
+                    continue
+                }
+            } else if (uri?.scheme == "file") {
                 val f = File(uri.path!!).canonicalFile
                 val base =
                     (app.getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC)
@@ -2078,6 +2162,11 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
         }
         mutable.update { it.copy(selectedDownloads = emptySet()) }
         dismissDialog()
+        if (noPermission > 0)
+            message(
+                "有 $noPermission 首是从文件夹导入的，还没有删除权限：请到 设置 → 导入本地歌曲，" +
+                    "重新选择当初那个文件夹并允许访问，然后再删除"
+            )
     }
 
     fun downloadTree(uri: Uri) {
@@ -2093,9 +2182,18 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
      * saved by this app or by the original Bili Play) and records them as downloaded songs.
      */
     fun importLocal(tree: Uri) = launch { p ->
+        // Read and write: write is what lets the app delete an imported song later.
         runCatching {
-            app.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            app.contentResolver.takePersistableUriPermission(
+                tree,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
         }
+            .onFailure {
+                runCatching {
+                    app.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
         message("正在扫描文件夹…")
         val found =
             withContext(Dispatchers.IO) {

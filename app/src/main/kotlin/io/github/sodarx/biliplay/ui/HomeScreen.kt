@@ -150,13 +150,17 @@ internal fun Home(state: AppState, model: BiliPlayViewModel) {
                 }
             }
             item(span = StaggeredGridItemSpan.FullLine) {
-                Column { state.likedMusic.forEach { FeatureTrackRow(it, model) } }
+                Column {
+                    state.likedMusic.forEach {
+                        FeatureTrackRow(it, model, onPlay = { model.playHome(it, state.likedMusic) })
+                    }
+                }
             }
             item(span = StaggeredGridItemSpan.FullLine) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("今日推荐", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     FilledTonalButton(
-                        onClick = { model.playAll(state.dailyMusic) },
+                        onClick = { state.dailyMusic.firstOrNull()?.let { model.playHome(it, state.dailyMusic) } },
                         enabled = state.dailyMusic.isNotEmpty(),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     ) {
@@ -179,6 +183,7 @@ internal fun Home(state: AppState, model: BiliPlayViewModel) {
                     track,
                     model,
                     Modifier,
+                    state.dailyMusic,
                 )
             }
             item(span = StaggeredGridItemSpan.FullLine) {
@@ -199,7 +204,13 @@ internal fun Home(state: AppState, model: BiliPlayViewModel) {
                                 color = MaterialTheme.colorScheme.primary,
                                 style = MaterialTheme.typography.titleMedium,
                             )
-                            Box(Modifier.weight(1f)) { FeatureTrackRow(track, model) }
+                            Box(Modifier.weight(1f)) {
+                                FeatureTrackRow(
+                                    track,
+                                    model,
+                                    onPlay = { model.playHome(track, state.risingMusic) },
+                                )
+                            }
                         }
                     }
                 }
@@ -216,7 +227,11 @@ internal fun Home(state: AppState, model: BiliPlayViewModel) {
                     }
                 }
                 item(span = StaggeredGridItemSpan.FullLine) {
-                    Column { state.longMixes.forEach { FeatureTrackRow(it, model) } }
+                    Column {
+                        state.longMixes.forEach {
+                            FeatureTrackRow(it, model, onPlay = { model.playHome(it, state.longMixes) })
+                        }
+                    }
                 }
             }
             item(span = StaggeredGridItemSpan.FullLine) {
@@ -227,6 +242,7 @@ internal fun Home(state: AppState, model: BiliPlayViewModel) {
                     track,
                     model,
                     Modifier,
+                    state.recommendations,
                 )
             }
             item(span = StaggeredGridItemSpan.FullLine) {
@@ -266,9 +282,14 @@ private fun ChartFreshness(updatedAt: Long, error: String?, hasData: Boolean) {
 }
 
 @Composable
-private fun HomeMusicCard(track: Track, model: BiliPlayViewModel, modifier: Modifier) {
+private fun HomeMusicCard(
+    track: Track,
+    model: BiliPlayViewModel,
+    modifier: Modifier,
+    section: List<Track>,
+) {
     ExpressiveCard(
-        onClick = { model.play(track) },
+        onClick = { model.playHome(track, section) },
         onLongClick = { model.dialog("trackActions", track) },
         modifier = modifier,
         selected = LocalNowPlaying.current == track.key,

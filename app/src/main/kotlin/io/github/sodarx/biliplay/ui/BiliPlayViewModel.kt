@@ -1199,7 +1199,7 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
         // Hi-Res is only worth fetching when it is kept untouched; the worker falls back to
         // the standard stream for songs that have no Hi-Res track.
         val quality = if (p.account?.vip == true && bitrate == 0) "Hi-Res" else "标准"
-        withContext(Dispatchers.IO) { fresh.forEach { Downloads.enqueue(app, p, it, quality, bitrate) } }
+        withContext(Dispatchers.IO) { Downloads.enqueueAll(app, p, fresh, quality, bitrate) }
         message(if (fresh.isEmpty()) "没有需要下载的新歌曲" else "已加入 ${fresh.size} 首到下载任务")
     }
 
@@ -1902,25 +1902,24 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
         reconcileDownloads()
     }
 
+    /** Unfinished rows belong to the single download pump; make sure one is looking at them. */
     private fun reconcileDownloads() = launch { p ->
-        for (row in
-            p.library.downloads().filter {
-                it.status in listOf("queued", "downloading", "encoding")
-            }) {
-            val info =
-                withContext(Dispatchers.IO) {
-                    WorkManager.getInstance(app).getWorkInfoById(UUID.fromString(row.id)).get()
-                }
-            if (info == null || info.state.isFinished)
-                p.library.download(
-                    row.copy(
-                        status =
-                            if (info?.state == androidx.work.WorkInfo.State.CANCELLED) "cancelled"
-                            else "failed",
-                        error = "任务已结束，请重试",
-                    )
-                )
+        if (p.library.downloads().any { it.status in listOf("queued", "downloading", "encoding") })
+            Downloads.kick(app, p.id)
+    }
+
+    /** Snapshot for the download task page: progress, pause reason, 4G usage and the record. */
+    suspend fun downloadOverview(): io.github.sodarx.biliplay.download.DownloadOverview =
+        withContext(Dispatchers.IO) {
+            io.github.sodarx.biliplay.download.DownloadQueue.overview(
+                current().library,
+                System.currentTimeMillis(),
+            )
         }
+
+    fun cellularLimits(dailyMb: Long, monthlyMb: Long) {
+        io.github.sodarx.biliplay.download.DownloadQueue.saveLimits(current().library, dailyMb, monthlyMb)
+        message("4G 下载额度已更新")
     }
 
     fun download(track: Track) {
@@ -1970,7 +1969,7 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun cancelDownload(entry: DownloadEntry) {
-        WorkManager.getInstance(app).cancelWorkById(UUID.fromString(entry.id))
+        // The pump watches the row status and stops this song within a second.
         current().library.download(entry.copy(status = "cancelled"))
     }
 
@@ -2004,17 +2003,15 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
     fun deleteDownloads() = launch { p ->
         val rows = state.value.downloads.filter { it.id in state.value.selectedDownloads }
         for (row in rows) {
-            WorkManager.getInstance(app).cancelWorkById(UUID.fromString(row.id))
-            withContext(Dispatchers.IO) {
-                val info =
-                    WorkManager.getInstance(app).getWorkInfoById(UUID.fromString(row.id)).get()
-                if (info != null && !info.state.isFinished)
-                    withTimeout(15000) {
-                        WorkManager.getInstance(app)
-                            .getWorkInfoByIdFlow(UUID.fromString(row.id))
-                            .filterNotNull()
-                            .first { it.state.isFinished }
+            if (row.status != "complete") {
+                // Stop it first; the pump notices within a second and cleans its own temp files.
+                p.library.download(row.copy(status = "cancelled"))
+                withContext(Dispatchers.IO) {
+                    withTimeoutOrNull(15000) {
+                        while (io.github.sodarx.biliplay.download.DownloadQueue.state(p.library).current == row.id)
+                            delay(300)
                     }
+                }
             }
             val uri = row.uri.takeIf { it.isNotEmpty() }?.let(Uri::parse)
             if (uri?.scheme == "content") app.contentResolver.delete(uri, null, null)

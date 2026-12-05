@@ -115,7 +115,7 @@ internal fun FolderScreen(s: AppState, m: BiliPlayViewModel) {
             dismissButton = { TextButton(onClick = { confirmDownload = false }) { Text("取消") } },
         )
     }
-    LazyColumn {
+    LazyColumn(contentPadding = PaddingValues(bottom = secondaryListBottom())) {
         item {
             Row(
                 Modifier.fillMaxWidth().padding(16.dp),
@@ -207,7 +207,7 @@ internal fun SearchResults(s: AppState, m: BiliPlayViewModel) {
 internal fun FeatureHistory(s: AppState, m: BiliPlayViewModel) {
     if (s.history.isEmpty()) EmptyContent("暂无播放记录")
     else
-        LazyColumn {
+        LazyColumn(contentPadding = PaddingValues(bottom = secondaryListBottom())) {
             items(s.history, key = { it.key }) { FeatureTrackRow(it, m) }
         }
 }

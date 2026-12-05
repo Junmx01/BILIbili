@@ -13,20 +13,22 @@ class CoverPresentationTest {
     }
 
     @Test
-    fun secondaryPagesHidePlaybackChrome() {
-        for (route in
-            listOf(
-                "folder",
-                "settings",
-                "uploader",
-                "queue",
-                "comments",
-                "downloads",
-                "about",
-            )) assertEquals(
+    fun settingsLikePagesHidePlaybackChrome() {
+        for (route in listOf("settings", "queue", "comments", "about")) assertEquals(
             CoverDestination.Hidden,
             CoverPresentation.destination(route, true, true),
         )
+    }
+
+    @Test
+    fun songListPagesKeepThePlayerBar() {
+        // 北飞音乐: folder, downloads, history and uploader pages show the bar like search does.
+        for (route in listOf("search", "folder", "downloads", "history", "uploader")) assertEquals(
+            CoverDestination.Dock,
+            CoverPresentation.destination(route, true, true),
+        )
+        // Secondary pages never reserve space for the bottom navigation.
+        assertEquals(0f, CoverPresentation.bottomNavigationSpace("downloads", true, 120f, 24f))
     }
 
     @Test

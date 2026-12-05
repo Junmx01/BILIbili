@@ -8,7 +8,9 @@ enum class CoverDestination {
 
 object CoverPresentation {
     val primaryRoutes = listOf("home", "favorites", "mine")
-    val playerBarRoutes = primaryRoutes + "search"
+    /** Secondary pages that keep the floating player bar (北飞音乐: not only search). */
+    val secondaryPlayerRoutes = listOf("search", "folder", "downloads", "history", "uploader")
+    val playerBarRoutes = primaryRoutes + secondaryPlayerRoutes
 
     fun destination(route: String, hasAccount: Boolean, hasTrack: Boolean): CoverDestination =
         when {

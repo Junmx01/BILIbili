@@ -1,0 +1,106 @@
+package io.github.sodarx.biliplay.core
+
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AudioResumeTest {
+    @Test
+    fun contentRangeParsing() {
+        assertEquals(100L to 1000L, ContentRange.parse("bytes 100-999/1000"))
+        assertEquals(5L to -1L, ContentRange.parse("bytes 5-9/*"))
+        assertNull(ContentRange.parse(null))
+        assertNull(ContentRange.parse("items 1-2/3"))
+    }
+
+    @Test
+    fun resumeAsksOnlyForTheMissingBytes() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val payload = "synthetic audio fixture ".repeat(500)
+            val head = payload.take(4000)
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(206)
+                    .addHeader("Content-Range", "bytes 4000-${payload.length - 1}/${payload.length}")
+                    .setBody(payload.drop(4000))
+            )
+            val target = File.createTempFile("bili-synthetic-", ".source")
+            try {
+                target.writeText(head)
+                var last = 0L to 0L
+                AudioDownloader(allowed = { it.startsWith(server.url("/").toString()) }).download(
+                    listOf(server.url("/a").toString()),
+                    target,
+                    resume = true,
+                    expectedTotal = payload.length.toLong(),
+                ) { count, total -> last = count to total }
+                assertEquals(payload, target.readText())
+                assertEquals("bytes=4000-", server.takeRequest().getHeader("Range"))
+                assertEquals(payload.length.toLong() to payload.length.toLong(), last)
+            } finally {
+                target.delete()
+            }
+        }
+    }
+
+    @Test
+    fun resumeOntoADifferentFileStartsOver() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val payload = "new stream ".repeat(300)
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(206)
+                    .addHeader("Content-Range", "bytes 10-${payload.length - 1}/${payload.length}")
+                    .setBody(payload.drop(10))
+            )
+            server.enqueue(MockResponse().setBody(payload))
+            val target = File.createTempFile("bili-synthetic-", ".source")
+            try {
+                target.writeText("old-stream")
+                AudioDownloader(allowed = { it.startsWith(server.url("/").toString()) }).download(
+                    listOf(server.url("/a").toString()),
+                    target,
+                    resume = true,
+                    expectedTotal = 99_999,
+                ) { _, _ -> }
+                assertEquals(payload, target.readText())
+                server.takeRequest()
+                assertNull(server.takeRequest().getHeader("Range"))
+            } finally {
+                target.delete()
+            }
+        }
+    }
+
+    @Test
+    fun rateLimitStatusReachesTheCaller() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse().setResponseCode(567))
+            server.enqueue(MockResponse().setResponseCode(503))
+            val target = File.createTempFile("bili-synthetic-", ".source")
+            try {
+                val failure = runCatching {
+                    AudioDownloader(allowed = { it.startsWith(server.url("/").toString()) })
+                        .download(
+                            listOf(server.url("/a").toString(), server.url("/b").toString()),
+                            target,
+                        ) { _, _ -> }
+                }
+                    .exceptionOrNull()
+                val http = generateSequence(failure) { it.cause }.filterIsInstance<MediaHttpException>().first()
+                assertEquals(567, http.code)
+                assertTrue(target.length() == 0L)
+            } finally {
+                target.delete()
+            }
+        }
+    }
+}

@@ -199,6 +199,12 @@ class LocalLibrary(context: Context, val profileId: String) : AutoCloseable {
         changes.update { it + 1 }
     }
 
+    /** Current status of one download row, or null when it no longer exists. */
+    fun downloadStatus(id: String): String? =
+        helper.readableDatabase
+            .rawQuery("SELECT status FROM downloads WHERE id=?", arrayOf(id))
+            .use { if (it.moveToFirst()) it.getString(0) else null }
+
     fun commitDownload(entry: DownloadEntry) {
         require(entry.status == "complete")
         val previous =

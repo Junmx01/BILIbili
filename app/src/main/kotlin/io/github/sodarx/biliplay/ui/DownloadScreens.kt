@@ -26,6 +26,16 @@ internal fun DownloadsScreen(s: AppState, m: BiliPlayViewModel) {
     var menu by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     var sort by remember { mutableIntStateOf(0) } // 0 = download order, 1 = title, 2 = uploader
+    var showLog by remember { mutableStateOf(false) }
+    var editLimits by remember { mutableStateOf(false) }
+    val overview by
+        produceState<io.github.sodarx.biliplay.download.DownloadOverview?>(null, s.downloadTasks) {
+            // Only while the task tab is open; a cheap local read once a second.
+            while (s.downloadTasks) {
+                value = runCatching { m.downloadOverview() }.getOrNull()
+                kotlinx.coroutines.delay(1000)
+            }
+        }
     fun open(entry: DownloadEntry, share: Boolean) {
         menu = null
         runCatching {
@@ -134,7 +144,24 @@ internal fun DownloadsScreen(s: AppState, m: BiliPlayViewModel) {
                 }
             }
         }
-        LazyColumn {
+        val log = overview?.log.orEmpty()
+        LazyColumn(contentPadding = PaddingValues(bottom = secondaryListBottom())) {
+            if (s.downloadTasks)
+                item(key = "schedule") {
+                    overview?.let {
+                        DownloadSchedulePanel(
+                            it,
+                            s.downloads,
+                            showLog,
+                            onLog = { showLog = !showLog },
+                            onLimits = { editLimits = true },
+                        )
+                    }
+                }
+            if (s.downloadTasks && showLog) {
+                items(log.size) { DownloadLogRow(log[it]) }
+                if (log.isEmpty()) item { EmptyContent("还没有下载记录") }
+            } else
             items(rows, key = { it.id }) { entry ->
                 val selecting = s.selectedDownloads.isNotEmpty()
                 Column {
@@ -228,9 +255,149 @@ internal fun DownloadsScreen(s: AppState, m: BiliPlayViewModel) {
                     }
                 }
             }
-            if (rows.isEmpty()) item { EmptyContent(if (s.downloadTasks) "暂无下载任务" else if (query.isNotBlank()) "没有匹配的歌曲" else "暂无下载") }
+            if (rows.isEmpty() && !(s.downloadTasks && showLog)) item { EmptyContent(if (s.downloadTasks) "暂无下载任务" else if (query.isNotBlank()) "没有匹配的歌曲" else "暂无下载") }
         }
     }
+    val limitsNow = overview?.limits
+    if (editLimits && limitsNow != null)
+        CellularLimitsDialog(
+            limitsNow,
+            onDismiss = { editLimits = false },
+            onSave = { day, month ->
+                m.cellularLimits(day, month)
+                editLimits = false
+            },
+        )
+}
+
+private const val MB = 1024L * 1024
+
+private fun spoken(ms: Long): String {
+    val minutes = (ms + 59_999) / 60_000
+    return when {
+        ms < 60_000 -> "${(ms / 1000).coerceAtLeast(1)} 秒"
+        minutes < 60 -> "$minutes 分钟"
+        else -> "${minutes / 60} 小时" + if (minutes % 60 > 0) " ${minutes % 60} 分钟" else ""
+    }
+}
+
+private fun megabytes(bytes: Long) =
+    if (bytes < 10 * MB) "%.1f MB".format(bytes / MB.toDouble()) else "${bytes / MB} MB"
+
+@Composable
+private fun DownloadSchedulePanel(
+    o: io.github.sodarx.biliplay.download.DownloadOverview,
+    downloads: List<DownloadEntry>,
+    showLog: Boolean,
+    onLog: () -> Unit,
+    onLimits: () -> Unit,
+) {
+    val now = System.currentTimeMillis()
+    val st = o.state
+    val current = downloads.firstOrNull { it.id == st.current && it.status in listOf("downloading", "encoding") }
+    val status =
+        when {
+            current != null ->
+                "正在下载：" + songTitle(current.track.title) +
+                    (if (current.status == "encoding") "（转码中 " else "（") + "${current.progress}%）"
+            o.pending == 0 -> "没有等待中的任务"
+            st.pause.isNotEmpty() -> {
+                val until =
+                    when {
+                        "WiFi" in st.pause -> st.wifi.openUntil
+                        "4G" in st.pause && "冷却" in st.pause -> st.cellular.openUntil
+                        else -> st.wakeAt
+                    }
+                st.pause + if (until > now) "，约 ${spoken(until - now)}后重试" else ""
+            }
+            else -> {
+                val next = st.lastFinishedAt + st.nextGapMs
+                if (next > now) "下一首约 ${spoken(next - now)}后开始" else "即将开始下一首"
+            }
+        }
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(status, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (o.pending > 0)
+                Text(
+                    "队列剩余 ${o.pending} 首 · 预计约 ${spoken(DownloadPolicy.estimateMs(o.pending, st, now))}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            Text(
+                "4G 今日 ${megabytes(st.dayBytes)} / ${o.limits.dailyBytes / MB} MB · " +
+                    "本月 ${megabytes(st.monthBytes)} / ${o.limits.monthlyBytes / MB} MB",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onLog) { Text(if (showLog) "返回任务列表" else "下载记录") }
+                TextButton(onClick = onLimits) { Text("4G 额度") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadLogRow(line: io.github.sodarx.biliplay.download.DownloadLogLine) {
+    val time =
+        java.time.Instant.ofEpochMilli(line.time)
+            .atZone(java.time.ZoneId.systemDefault())
+            .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"))
+    ListItem(
+        content = { Text(songTitle(line.title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        supportingContent = {
+            Column {
+                Text(
+                    listOf(time, line.network, line.result, megabytes(line.bytes), spoken(line.tookMs))
+                        .joinToString(" · ")
+                )
+                if (line.detail.isNotBlank() && line.result != "成功")
+                    Text(line.detail, color = MaterialTheme.colorScheme.error)
+            }
+        },
+    )
+}
+
+@Composable
+private fun CellularLimitsDialog(
+    limits: io.github.sodarx.biliplay.core.CellularLimits,
+    onDismiss: () -> Unit,
+    onSave: (Long, Long) -> Unit,
+) {
+    var day by remember { mutableStateOf((limits.dailyBytes / MB).toString()) }
+    var month by remember { mutableStateOf((limits.monthlyBytes / MB).toString()) }
+    val dayValue = day.toLongOrNull()
+    val monthValue = month.toLongOrNull()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("4G 下载额度") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("只限制用 4G 下载歌曲的流量，WiFi 不受影响。填 0 表示不用 4G 下载。")
+                OutlinedTextField(
+                    day,
+                    { day = it.filter(Char::isDigit).take(6) },
+                    label = { Text("每天上限（MB）") },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    month,
+                    { month = it.filter(Char::isDigit).take(6) },
+                    label = { Text("每月上限（MB）") },
+                    singleLine = true,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = dayValue != null && monthValue != null,
+                onClick = { onSave(dayValue!!, monthValue!!) },
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }
 
 private fun downloadStatus(e: DownloadEntry) =

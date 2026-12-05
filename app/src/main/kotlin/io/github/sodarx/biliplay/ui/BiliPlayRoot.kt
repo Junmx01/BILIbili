@@ -302,7 +302,9 @@ fun BiliPlayRoot(sharedText: String?, model: BiliPlayViewModel = viewModel()) {
                                                     val bounds = it.boundsInRoot()
                                                     val statusTop = headerStatusTop
                                                     if (
-                                                        screen.route == "search" &&
+                                                        screen.route in
+                                                            CoverPresentation
+                                                                .secondaryPlayerRoutes &&
                                                             screen.route == sceneState.route
                                                     )
                                                         coverMotion?.reportToolbar(

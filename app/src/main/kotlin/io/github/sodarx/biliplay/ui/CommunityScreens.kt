@@ -57,7 +57,7 @@ internal fun UserRow(user: Uploader, m: BiliPlayViewModel) {
 
 @Composable
 internal fun UploaderScreen(s: AppState, m: BiliPlayViewModel) {
-    LazyColumn {
+    LazyColumn(contentPadding = PaddingValues(bottom = secondaryListBottom())) {
         item {
             val u = s.selectedUploader ?: return@item
             Column(

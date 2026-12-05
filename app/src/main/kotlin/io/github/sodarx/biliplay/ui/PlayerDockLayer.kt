@@ -15,6 +15,17 @@ import io.github.sodarx.biliplay.core.CoverPresentation
 
 internal val LocalPlayerContentBottom = staticCompositionLocalOf { 0.dp }
 
+/**
+ * End-of-list space on secondary pages that keep the player bar: the bar's own height plus the
+ * system navigation bar, because these pages do not consume the bottom inset themselves.
+ */
+@androidx.compose.runtime.Composable
+internal fun secondaryListBottom(): androidx.compose.ui.unit.Dp =
+    LocalPlayerContentBottom.current +
+        androidx.compose.foundation.layout.WindowInsets.navigationBars
+            .asPaddingValues()
+            .calculateBottomPadding()
+
 /** A transparent overlay; only the visible player surface handles input. */
 @Composable
 internal fun BoxScope.PlayerDockLayer(s: AppState, m: BiliPlayViewModel) {

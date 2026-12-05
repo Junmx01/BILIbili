@@ -182,12 +182,15 @@ internal fun Home(state: AppState, model: BiliPlayViewModel) {
                 )
             }
             item(span = StaggeredGridItemSpan.FullLine) {
-                Text("飙升热榜", style = MaterialTheme.typography.titleLarge)
+                Column {
+                    Text("B站音乐热榜", style = MaterialTheme.typography.titleLarge)
+                    ChartFreshness(state.chartUpdatedAt, state.chartError, state.risingMusic.isNotEmpty())
+                }
             }
             item(span = StaggeredGridItemSpan.FullLine) {
                 Column {
                     if (state.risingMusic.isEmpty() && !state.homeRefreshing)
-                        EmptyContent(state.chartError ?: "音乐热榜暂不可用", model::refreshHomeFromGesture)
+                        EmptyContent(state.chartError ?: "B站音乐热榜暂不可用", model::refreshHomeFromGesture)
                     state.risingMusic.forEachIndexed { index, track ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -199,6 +202,21 @@ internal fun Home(state: AppState, model: BiliPlayViewModel) {
                             Box(Modifier.weight(1f)) { FeatureTrackRow(track, model) }
                         }
                     }
+                }
+            }
+            if (state.longMixes.isNotEmpty()) {
+                item(span = StaggeredGridItemSpan.FullLine) {
+                    Column {
+                        Text("长合集", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "超过 6 分钟的串烧和合集都在这里，上面的推荐只放单曲",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                item(span = StaggeredGridItemSpan.FullLine) {
+                    Column { state.longMixes.forEach { FeatureTrackRow(it, model) } }
                 }
             }
             item(span = StaggeredGridItemSpan.FullLine) {
@@ -220,6 +238,31 @@ internal fun Home(state: AppState, model: BiliPlayViewModel) {
                 }
         }
     }
+}
+
+/** "更新于 14:05", or the date of the old data plus the error when the last refresh failed. */
+@Composable
+private fun ChartFreshness(updatedAt: Long, error: String?, hasData: Boolean) {
+    if (!hasData && error == null) return
+    val zone = java.time.ZoneId.systemDefault()
+    val time = java.time.Instant.ofEpochMilli(updatedAt).atZone(zone)
+    val today = java.time.LocalDate.now(zone)
+    val label =
+        when {
+            updatedAt <= 0 -> null
+            time.toLocalDate() == today ->
+                "更新于 " + time.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+            else -> time.format(java.time.format.DateTimeFormatter.ofPattern("M月d日 HH:mm")) + " 的数据"
+        }
+    val text = listOfNotNull(label, error?.takeIf { hasData }).joinToString(" · ")
+    if (text.isNotEmpty())
+        Text(
+            text,
+            style = MaterialTheme.typography.bodySmall,
+            color =
+                if (error != null && hasData) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 }
 
 @Composable

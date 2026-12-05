@@ -38,6 +38,7 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
     private var validatingLogin = false
     private var likedPool: List<Track> = emptyList()
     private var homePage = 1
+    private var dailyPage = 1
     private var continueWindowStarted = false
     private var continueOfferActive = true
     private var dailyRequest: Job? = null
@@ -118,6 +119,9 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
                         dailyMusic = p.library.tracks("home:desktop-v1:daily"),
                         recommendations = p.library.tracks("home:desktop-v1:more"),
                         risingMusic = p.library.tracks("home:desktop-v1:chart"),
+                        chartUpdatedAt = p.library.get("home:chart-at").toLongOrNull() ?: 0,
+                        longMixes = p.library.tracks("home:desktop-v1:mixes"),
+                        lengthFilter = p.library.get("length_filter").toIntOrNull()?.coerceIn(0, 2) ?: 0,
                         searchHistory = p.library.searchHistory(),
                         downloads = p.library.downloads(),
                         downloadTree = p.library.get("download_tree"),
@@ -645,13 +649,27 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
                         val feed = async { musicRequest { p.api.personalMusic() } }
                         val rank = async {
                             try {
-                                p.api.recentMusicLeaders()
+                                p.api.musicChart()
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
                                 if (e is ApiFailure && e.requiresLogin) throw e
+                                // Shown next to the list, so an old chart never passes as new.
                                 if (epoch == homeEpoch)
-                                    mutable.update { it.copy(chartError = "音乐热榜暂不可用") }
+                                    mutable.update {
+                                        it.copy(chartError = "B站音乐热榜刷新失败：" + (e.message ?: "请稍后重试"))
+                                    }
+                                emptyList()
+                            }
+                        }
+                        // 今日推荐: Bilibili's own music-channel feed for this account.
+                        val channel = async {
+                            try {
+                                p.api.channelMusic(1).items
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                if (e is ApiFailure && e.requiresLogin) throw e
                                 emptyList()
                             }
                         }
@@ -680,15 +698,29 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
                                 f.filter { it.track.uploaderId in PreferredMusic.uploaders }
                             }
                         val hot = rank.await()
-                        val sections = MusicRecommendations.sections(r, f)
-                        likedPool = (r + f).map { it.track }.distinctBy { it.key }
+                        val fromChannel = channel.await().distinctBy { it.key }
+                        // Home sections hold single songs only; long mixes get their own lane.
+                        val singleCandidates = { list: List<MusicCandidate> ->
+                            list.filterNot { Lanes.isLong(it.track) }
+                        }
+                        val sections = MusicRecommendations.sections(singleCandidates(r), singleCandidates(f))
+                        val daily = Lanes.singles(fromChannel).take(8)
+                        val mixes =
+                            Lanes.mixes((fromChannel + r.map { it.track } + f.map { it.track }).distinctBy { it.key })
+                                .take(12)
+                        dailyPage = 1
+                        likedPool = Lanes.singles((r + f).map { it.track }.distinctBy { it.key })
                         if (epoch == homeEpoch)
                             mutable.update {
                                 it.copy(
                                     likedMusic = sections.likes.ifEmpty { it.likedMusic },
-                                    dailyMusic = sections.daily.ifEmpty { it.dailyMusic },
+                                    dailyMusic = daily.ifEmpty { it.dailyMusic },
                                     recommendations = sections.more.ifEmpty { it.recommendations },
+                                    longMixes = mixes.ifEmpty { it.longMixes },
                                     risingMusic = hot.ifEmpty { it.risingMusic },
+                                    chartUpdatedAt =
+                                        if (hot.isNotEmpty()) System.currentTimeMillis()
+                                        else it.chartUpdatedAt,
                                     chartError = if (hot.isNotEmpty()) null else it.chartError,
                                     homeHasMore = f.isNotEmpty(),
                                     history = p.library.history(),
@@ -700,12 +732,16 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
                             withContext(Dispatchers.IO) {
                                 if (sections.likes.isNotEmpty())
                                     p.library.saveTracks("home:desktop-v1:liked", sections.likes)
-                                if (sections.daily.isNotEmpty())
-                                    p.library.saveTracks("home:desktop-v1:daily", sections.daily)
+                                if (daily.isNotEmpty())
+                                    p.library.saveTracks("home:desktop-v1:daily", daily)
+                                if (mixes.isNotEmpty())
+                                    p.library.saveTracks("home:desktop-v1:mixes", mixes)
                                 if (sections.more.isNotEmpty())
                                     p.library.saveTracks("home:desktop-v1:more", sections.more)
-                                if (hot.isNotEmpty())
+                                if (hot.isNotEmpty()) {
                                     p.library.saveTracks("home:desktop-v1:chart", hot)
+                                    p.library.put("home:chart-at", System.currentTimeMillis().toString())
+                                }
                             }
                     }
                 }
@@ -724,8 +760,15 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
         dailyRequest = profileScope.launch {
             mutable.update { it.copy(dailyRefreshing = true) }
             try {
-                val pool = p.api.desktopMusic(independent = true).items.distinctBy { it.key }
+                // Next page of Bilibili's music-channel feed; wrap around when it runs out.
+                var page = dailyPage + 1
+                var pool = Lanes.singles(p.api.channelMusic(page).items.distinctBy { it.key })
+                if (pool.isEmpty()) {
+                    page = 1
+                    pool = Lanes.singles(p.api.channelMusic(page).items.distinctBy { it.key })
+                }
                 if (pool.isEmpty()) throw ApiFailure(-1, "今日推荐暂不可用")
+                dailyPage = page
                 val daily = pool.sortedBy { it.key in previous }.take(8)
                 if (current() === p && epoch == homeEpoch) {
                     mutable.update { it.copy(dailyMusic = daily) }
@@ -757,13 +800,14 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
                 }
                     .filter { it.track.uploaderId in PreferredMusic.uploaders }
                 val candidates =
-                    related
-                        .map { it.track }
+                    Lanes.singles(related.map { it.track })
                         .ifEmpty {
                             likedPool.ifEmpty {
-                                state.value.likedMusic +
-                                    state.value.dailyMusic +
-                                    state.value.recommendations
+                                Lanes.singles(
+                                    state.value.likedMusic +
+                                        state.value.dailyMusic +
+                                        state.value.recommendations
+                                )
                             }
                         }
                 if (current() === p)
@@ -891,8 +935,10 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
                 withContext(Dispatchers.IO) {
                     p.library.saveTracks("related:${track.bvid}", related)
                 }
-            val q = if (append) (hub.state.value.queue + related).distinctBy { it.key } else related
             val selected = related.firstOrNull { it.key == track.key } ?: track
+            // Same lane only: from a single, the queue holds singles; from a mix, mixes.
+            val lane = Lanes.queueFor(selected, related)
+            val q = if (append) (hub.state.value.queue + lane).distinctBy { it.key } else lane
             val source = if (expandCollection) PlaybackOrigin.fromVideo(video) ?: origin else origin
             val queueSource =
                 if (
@@ -944,7 +990,11 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
 
     fun setSpeed(value: Float) = hub.speed(value)
 
-    fun cycleLengthFilter() = mutable.update { it.copy(lengthFilter = (it.lengthFilter + 1) % 3) }
+    /** Cycles 全部/短歌/长歌 and remembers the choice for next time. */
+    fun cycleLengthFilter() {
+        mutable.update { it.copy(lengthFilter = (it.lengthFilter + 1) % 3) }
+        runCatching { current().library.put("length_filter", state.value.lengthFilter.toString()) }
+    }
 
     private var sleepJob: Job? = null
 
@@ -2152,10 +2202,14 @@ class BiliPlayViewModel(application: Application) : AndroidViewModel(application
             if (epoch != homeEpoch) return@launch
             homePage = next
             mutable.update {
-                val combined = (it.recommendations + rows).distinctBy { t -> t.key }
+                val combined = (it.recommendations + Lanes.singles(rows)).distinctBy { t -> t.key }
+                val mixes = (it.longMixes + Lanes.mixes(rows)).distinctBy { t -> t.key }
                 it.copy(
                     recommendations = combined,
-                    homeHasMore = rows.isNotEmpty() && combined.size > it.recommendations.size,
+                    longMixes = mixes,
+                    homeHasMore =
+                        rows.isNotEmpty() &&
+                            (combined.size > it.recommendations.size || mixes.size > it.longMixes.size),
                 )
             }
         }

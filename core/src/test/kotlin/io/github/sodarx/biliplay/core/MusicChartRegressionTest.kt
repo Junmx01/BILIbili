@@ -28,36 +28,50 @@ class MusicChartRegressionTest {
         )
 
     @Test
-    fun regionArrayWithTypenameAndNoTidIsMusicAndSortedByPlays() = runBlocking {
+    fun officialRankingKeepsBilibiliOrderAndDropsNonMusic() = runBlocking {
         val client = api { path ->
-            assertTrue(path.endsWith("/region"))
-            """{"code":0,"data":[
-            {"aid":1,"bvid":"BV0000000001","title":"synthetic one","typename":"翻唱","play":40},
-            {"aid":2,"bvid":"BV0000000002","title":"synthetic two","typename":"MV","play":900},
-            {"aid":3,"bvid":"BV0000000003","title":"synthetic unrelated","typename":"日常","play":90000},
-            {"aid":4,"bvid":"BV0000000004","title":"synthetic misleading","tid":21,"typename":"MV","play":80000}]}"""
+            assertTrue(path.endsWith("/ranking/v2"))
+            // Bilibili's rank order on purpose differs from total plays.
+            """{"code":0,"data":{"list":[
+            {"aid":1,"bvid":"BV0000000001","title":"synthetic rising","tid":31,"stat":{"view":40}},
+            {"aid":3,"bvid":"BV0000000003","title":"synthetic unrelated","tid":21,"stat":{"view":90000}},
+            {"aid":2,"bvid":"BV0000000002","title":"synthetic evergreen","tid":193,"stat":{"view":900000}},
+            {"aid":4,"bvid":"BV0000000004","title":"synthetic third","typename":"翻唱","stat":{"view":10}}]}}"""
         }
         assertEquals(
-            listOf("BV0000000002", "BV0000000001"),
-            client.recentMusicLeaders().map { it.bvid },
+            listOf("BV0000000001", "BV0000000002", "BV0000000004"),
+            client.musicChart().map { it.bvid },
         )
     }
 
     @Test
-    fun emptyParsedRegionalResultFallsBackToModernMusicChart() = runBlocking {
+    fun limitAppliesAfterFiltering() = runBlocking {
+        val rows =
+            (1..30).joinToString(",") {
+                """{"aid":$it,"bvid":"BV00000000%02d","title":"s$it","tid":31}""".format(it)
+            }
+        val client = api { """{"code":0,"data":{"list":[$rows]}}""" }
+        assertEquals((1..10).map { "BV00000000%02d".format(it) }, client.musicChart().map { it.bvid })
+    }
+
+    @Test
+    fun emptyOfficialRankingFallsBackToRegionalInOrder() = runBlocking {
         val paths = mutableListOf<String>()
         val client = api { path ->
             paths += path
-            if (path.endsWith("/region"))
-                """{"code":0,"data":[{"bvid":"BV0000000001","title":"synthetic unrelated","typename":"日常"}]}"""
-            else
-                """{"code":0,"data":{"list":[{"aid":2,"bvid":"BV0000000002","title":"synthetic song","tid":31,"stat":{"view":1000}}]}}"""
+            when {
+                path.endsWith("/ranking/v2") ->
+                    """{"code":0,"data":{"list":[{"bvid":"BV0000000009","title":"synthetic unrelated","tid":21}]}}"""
+                path.endsWith("/region") ->
+                    """{"code":0,"data":[
+                    {"aid":1,"bvid":"BV0000000001","title":"synthetic first","typename":"翻唱","play":40},
+                    {"aid":2,"bvid":"BV0000000002","title":"synthetic second","typename":"MV","play":900}]}"""
+                // Signing keys for the signed retry of the ranking.
+                else -> """{"code":0,"data":{"wbi_img":{"img_url":"https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png","sub_url":"https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"}}}"""
+            }
         }
-        assertEquals("BV0000000002", client.recentMusicLeaders().single().bvid)
-        assertEquals(
-            listOf("/x/web-interface/ranking/region", "/x/web-interface/ranking/v2"),
-            paths,
-        )
+        assertEquals(listOf("BV0000000001", "BV0000000002"), client.musicChart().map { it.bvid })
+        assertEquals("/x/web-interface/ranking/region", paths.last())
     }
 
     @Test
@@ -68,7 +82,7 @@ class MusicChartRegressionTest {
             """{"code":-101}"""
         }
         try {
-            client.recentMusicLeaders()
+            client.musicChart()
             fail("login failure must propagate")
         } catch (e: ApiFailure) {
             assertTrue(e.requiresLogin)

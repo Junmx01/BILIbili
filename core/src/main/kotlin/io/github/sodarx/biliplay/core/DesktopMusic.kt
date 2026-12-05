@@ -256,3 +256,6 @@ suspend fun BilibiliApi.desktopMusic(page: Int = 1, independent: Boolean = false
             page,
         )
     }
+
+/** Bilibili's own music-channel recommendations for the signed-in account, nothing mixed in. */
+suspend fun BilibiliApi.channelMusic(page: Int = 1): Page<Track> = musicChannel(page)

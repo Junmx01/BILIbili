@@ -99,32 +99,50 @@ suspend fun BilibiliApi.personalMusic(page: Int = 1): List<MusicCandidate> =
         MusicCandidate(it, 0, if (it.uploaderId in PreferredMusic.uploaders) 200 else 100)
     }
 
-/** Independent three-day music popularity, never a personalized/general-video feed. */
-suspend fun BilibiliApi.recentMusicLeaders(): List<Track> {
-    fun candidates(d: JSONObject): List<Track> =
+/**
+ * Bilibili's own music ranking (排行榜 → 音乐), in Bilibili's order. That order already weighs
+ * recent growth; re-sorting it by total plays (as before) kept the same evergreen songs on top and
+ * made the list look frozen. Signed only when the unsigned request is refused.
+ */
+suspend fun BilibiliApi.musicChart(limit: Int = 10): List<Track> {
+    fun ordered(d: JSONObject): List<Track> =
         verifiedMusic(items(d.optJSONArray("list") ?: d.optJSONArray("items")))
-            .distinctBy { it.track.key }
-            .sortedByDescending { it.plays }
             .map { it.track }
-            .take(10)
-    val regional =
-        try {
-            candidates(
-                get(
-                    "x/web-interface/ranking/region",
-                    mapOf("rid" to "3", "day" to "3", "original" to "0"),
-                )
+            .distinctBy { it.key }
+            .take(limit)
+    suspend fun v2(signed: Boolean) =
+        ordered(
+            get(
+                "x/web-interface/ranking/v2",
+                mapOf("rid" to "3", "type" to "all", "web_location" to "333.934"),
+                signed,
             )
+        )
+    val modern =
+        try {
+            v2(signed = false).ifEmpty { v2(signed = true) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiFailure) {
-            if (e.requiresLogin) throw e else emptyList()
+            if (e.requiresLogin) throw e
+            try {
+                v2(signed = true)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (again: ApiFailure) {
+                if (again.requiresLogin) throw again else emptyList()
+            } catch (_: Exception) {
+                emptyList()
+            }
         } catch (_: Exception) {
             emptyList()
         }
-    if (regional.isNotEmpty()) return regional
-    return candidates(get("x/web-interface/ranking/v2", mapOf("rid" to "3", "type" to "all")))
-        .ifEmpty { throw ApiFailure(-1, "音乐热榜暂不可用，请稍后重试") }
+    if (modern.isNotEmpty()) return modern
+    // The older three-day regional ranking, also kept in Bilibili's order.
+    return ordered(
+            get("x/web-interface/ranking/region", mapOf("rid" to "3", "day" to "3", "original" to "0"))
+        )
+        .ifEmpty { throw ApiFailure(-1, "B站音乐热榜暂不可用，请稍后重试") }
 }
 
 /**

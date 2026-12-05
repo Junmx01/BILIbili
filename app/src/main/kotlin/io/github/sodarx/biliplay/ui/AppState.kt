@@ -31,6 +31,10 @@ data class AppState(
     val likedMusic: List<Track> = emptyList(),
     val dailyMusic: List<Track> = emptyList(),
     val risingMusic: List<Track> = emptyList(),
+    /** When the shown B站 music chart was fetched (0 = never). */
+    val chartUpdatedAt: Long = 0,
+    /** Long mixes (over 6 min), kept apart from the single-song sections. */
+    val longMixes: List<Track> = emptyList(),
     val folderOrder: List<Long> = emptyList(),
     val coinCount: Int = 0,
     val coinAmount: Int = 1,
